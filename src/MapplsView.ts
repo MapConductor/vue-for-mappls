@@ -153,6 +153,9 @@ function defineMapplsMapView(name: string) {
           .then((ctrl) => {
             const typed = ctrl as MapplsViewController;
             mapViewStateInternal(state).setController(ctrl);
+            // A design change redraws what the camera overlays read from the design
+            // (its attribution), as a camera change does.
+            mapViewStateInternal(state).setMapDesignTypeChangeListener(() => { cameraTick.value++; });
             mapViewStateInternal(state).setCameraPositionChangeListener(() => {
               cameraTick.value++;
             });
@@ -246,6 +249,7 @@ function defineMapplsMapView(name: string) {
       });
 
       onBeforeUnmount(() => {
+        mapViewStateInternal(state).setMapDesignTypeChangeListener(null);
         mapViewStateInternal(state).setCameraPositionChangeListener(null);
         mapViewStateInternal(state).setController(null);
         typedController.value = null;
