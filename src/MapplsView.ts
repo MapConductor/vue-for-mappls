@@ -43,6 +43,7 @@ import {
   type MapViewControllerInterface,
   mapViewStateInternal,
   markerIconExtentPx,
+  MapViewBinder,
 } from '@mapconductor/js-sdk-core';
 import {
   MapplsProvider,
@@ -189,53 +190,20 @@ function defineMapplsMapView(name: string) {
               props.onMapLoaded?.(state);
             });
 
-            const registry = scope.buildRegistry();
-            for (const overlay of registry.getAll()) {
-              bridgeUnsubs.push(overlay.subscribe((data) => {
-                overlay.render(data, ctrl).catch(console.error);
-              }));
-            }
+            // The wiring every provider view shares (js-sdk-core MapViewBinder,
+            // android-sdk-core's MapViewBinder): overlay rendering, in-place updates, marker animations.
+            const binder = new MapViewBinder(scope);
+            binder.bindOverlays(ctrl, { onMarkerUpdated: () => cameraTick.value++ });
+            bridgeUnsubs.push(() => binder.unbindOverlays());
 
             // InfoBubble entries. Mirrors the bubbles.forEach block in Android's MapViewBase.kt.
             bridgeUnsubs.push(scope.bubbleCollector.subscribe((map) => {
               bubbleEntries.value = Array.from(map.values());
             }));
 
-            // Route Drop/Bounce animations to the screen-space overlay instead of
-            // interpolating geo coordinates. Mirrors Android's
-            // setMarkerAnimationOverlayHost wiring in MapViewBase.kt.
-            typed.setMarkerAnimationOverlayHost(scope.markerAnimationStore.start);
-            bridgeUnsubs.push(() => typedController.value?.setMarkerAnimationOverlayHost(null));
             bridgeUnsubs.push(scope.markerAnimationStore.subscribe((entries) => {
               animationEntries.value = entries;
             }));
-
-            // Per-state updates go to the targeted update*() instead of a full
-            // re-render. Mirrors Android's MapViewBase.kt DisposableEffect(controller).
-            const c = ctrl as unknown as Record<string, (s: never) => unknown>;
-            const setupUpdateHandler = <S extends { id: string }>(
-              collector: OverlayCollector<S>,
-              hasMethod: string,
-              updateMethod: string,
-              onUpdated?: () => void,
-            ) => {
-              collector.setUpdateHandler((overlayState) => {
-                if ((c[hasMethod] as (s: S) => boolean)?.(overlayState)) {
-                  void (c[updateMethod] as (s: S) => Promise<void>)?.(overlayState);
-                  onUpdated?.();
-                }
-              });
-              bridgeUnsubs.push(() => collector.setUpdateHandler(null));
-            };
-
-            // Marker position changes during a drag also need to re-project any
-            // open InfoBubble anchored to that marker.
-            setupUpdateHandler(scope.markerCollector, 'hasMarker', 'updateMarker', () => { cameraTick.value++; });
-            setupUpdateHandler(scope.circleCollector, 'hasCircle', 'updateCircle');
-            setupUpdateHandler(scope.polylineCollector, 'hasPolyline', 'updatePolyline');
-            setupUpdateHandler(scope.polygonCollector, 'hasPolygon', 'updatePolygon');
-            setupUpdateHandler(scope.groundImageCollector, 'hasGroundImage', 'updateGroundImage');
-            setupUpdateHandler(scope.rasterLayerCollector, 'hasRasterLayer', 'updateRasterLayer');
 
             context.isReady = true;
           })
